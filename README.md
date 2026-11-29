@@ -24,16 +24,21 @@ Built against Omarchy 4.5.0 (Hyprland 0.56.2, Quickshell 0.3.2). Forked from the
 ## Install
 
 ```bash
-omarchy plugin add https://github.com/matthewjaybarr-png/omarchy-displays.git
-omarchy plugin enable matthewjaybarr.displays
+omarchy plugin add https://github.com/GrendelRTG/omarchy-displays.git --enable
+```
+
+Enabling puts Displays on the bar and it works straight away. To read the code first,
+leave out `--enable`, then run `omarchy plugin enable matthewjaybarr.displays` when
+you're ready.
+
+Optional: put Displays where the stock Display icon was and turn the stock one off.
+Turning it off also lets Displays answer the brightness keys, which call the panel by
+the stock name.
+
+```bash
 omarchy bar put matthewjaybarr.displays --after omarchy.monitor
 omarchy plugin disable omarchy.monitor
 ```
-
-Plugins land disabled so you can read the code first; `enable` is the second step on
-purpose. The last two lines put Displays on the bar where the stock Display icon was and
-turn the stock one off. Turning it off also lets Displays answer the brightness keys,
-which call the panel by the stock name.
 
 To go back: `omarchy plugin enable omarchy.monitor` and
 `omarchy plugin disable matthewjaybarr.displays`.
