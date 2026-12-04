@@ -15,6 +15,20 @@ def rule_re(name):
     return re.compile(r'^hl\.monitor\(\{ output = "' + re.escape(name) + r'",.*$', re.M)
 
 
+# A whole value we can safely swap: a quoted string, a number or a bare name, ending at , or }
+SIMPLE = r'(?:"[^"\n]*"|-?[0-9.]+|[A-Za-z_]\w*)(?=[ \t]*[,}])'
+
+
+def set_key(line, key, val):
+    if not re.search(rf"\b{key} = ", line):
+        return re.sub(r" \}\)", f", {key} = {val} }})", line, count=1)
+    new, n = re.subn(rf"\b{key} = {SIMPLE}", f"{key} = {val}", line, count=1)
+    if not n:
+        # Replacing only part of an expression would save broken Lua.
+        sys.exit(f"{key} in this rule is not a plain value, edit it by hand: {line.strip()}")
+    return new
+
+
 def plan(items, geom):
     """items: [(name, stacked)], geom: {name: (logical_w, logical_h)} -> {name: (x, y)}"""
     columns = []
@@ -45,6 +59,16 @@ def self_test():
     # R above M: M's column is 1600 wide, R centred over it, everything shifted down by R's height
     assert plan([("L", 0), ("M", 0), ("R", 1)], g) == {"L": (0, 810), "M": (1440, 810), "R": (1520, 0)}
     assert plan([("^X", 1)], g) == {}
+    line = 'hl.monitor({ output = "A", mode = "preferred", position = "0x0", scale = 1.5 })'
+    assert set_key(line, "position", '"10x0"') == line.replace('"0x0"', '"10x0"')
+    assert set_key(line, "scale", "2") == line.replace("1.5", "2")
+    assert set_key(line, "transform", "1") == line.replace(" })", ", transform = 1 })")
+    for bad in ('position = string.format("%dx0", w)', "scale = 1.5 * 2", "position = pos .. \"x0\""):
+        try:
+            set_key(f'hl.monitor({{ output = "A", {bad} }})', bad.split()[0], "1")
+            raise AssertionError(f"accepted partial edit of {bad}")
+        except SystemExit:
+            pass
     print("self-test ok")
 
 
@@ -73,13 +97,8 @@ def main(argv):
             sys.exit(f"{n} has no rule in monitors.lua and is not connected")
         text = text.rstrip("\n") + f'\nhl.monitor({{ output = "{n}", mode = "preferred", position = "auto", scale = {round(live[n]["scale"], 6)} }})\n'
 
-    def set_key(line, key, val):
-        if re.search(rf"\b{key} = ", line):
-            return re.sub(rf"\b{key} = [^,}}\s]+", f"{key} = {val}", line)
-        return re.sub(r" \}\)", f", {key} = {val} }})", line, count=1)
-
     for n, kv in edits.items():
-        text = rule_re(n).sub(lambda m: _apply(m.group(0), kv, set_key), text, count=1)
+        text = rule_re(n).sub(lambda m: _apply(m.group(0), kv), text, count=1)
 
     geom = {}
     for n, _ in items:
@@ -94,16 +113,32 @@ def main(argv):
     for n, (x, y) in plan(items, geom).items():
         text = rule_re(n).sub(lambda m: set_key(m.group(0), "position", f'"{x}x{y}"'), text, count=1)
 
+    before = config_errors()
+    original = open(lua).read()
     shutil.copy2(lua, lua + ".bak-panel")
-    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(lua))
+    write(lua, text)
+    subprocess.run(["hyprctl", "reload"], stdout=subprocess.DEVNULL, timeout=5)
+    after = config_errors()
+    if after - before:
+        write(lua, original)
+        subprocess.run(["hyprctl", "reload"], stdout=subprocess.DEVNULL, timeout=5)
+        sys.exit("Hyprland rejected the new layout, monitors.lua restored: " + "; ".join(sorted(after - before)))
+
+
+def write(path, text):
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path))
     with os.fdopen(fd, "w") as f:
         f.write(text)
-    shutil.copymode(lua, tmp)
-    os.replace(tmp, lua)
-    subprocess.run(["hyprctl", "reload"], stdout=subprocess.DEVNULL, timeout=5)
+    shutil.copymode(path, tmp)
+    os.replace(tmp, path)
 
 
-def _apply(line, kv, set_key):
+def config_errors():
+    out = subprocess.run(["hyprctl", "configerrors", "-j"], capture_output=True, text=True, timeout=5).stdout
+    return {e for e in json.loads(out or "[]") if e.strip()}
+
+
+def _apply(line, kv):
     for k, v in kv.items():
         line = set_key(line, k, v)
     return line
